@@ -19,6 +19,13 @@
  *
  * 減衰率には口モーフの変位量そのものを使う。唇から頬へ向かう自然な減衰が
  * そのまま境界のぼかしになるので、0/1 で切ったときのような折れ目が出ない。
+ *
+ * 変位量は、モデル全体で口がいちばん大きく動く量を基準に測る。
+ * メッシュは材質ごとに分かれている（眉・白目・肌など）ので、メッシュごとに
+ * 測ると、口と関係のないメッシュに入った誤差まで「口の動き」として扱ってしまう。
+ * 実際に、眉のメッシュの口モーフに 0.03mm ほどの誤差が入ったモデルがあり、
+ * メッシュごとに測っていたときは、happy の眉の動きが半分ほどの頂点で消えて
+ * 形が崩れていた。誤差を拾わないよう、基準に対してごく小さな変位は無視する。
  */
 
 import * as THREE from "three";
@@ -45,6 +52,13 @@ const DISPLACEMENT_EPSILON = 1e-5;
 const MOUTH_FEATHER = 0.25;
 
 /**
+ * 口モーフの最大変位に対してこの割合より小さい変位は、口の動きとみなさない。
+ * モデルを統合・書き出ししたときに、口と関係のない頂点（眉・白目など）へ
+ * 入る誤差を拾わないため。最大変位が 25mm 前後のモデルなら 0.25mm に当たる
+ */
+const MOUTH_NOISE_RATIO = 0.01;
+
+/**
  * 口との重複がこの割合以下の Bind は、口に触れていないとみなして
  * 元の MorphTarget をそのまま使う（複製しない）
  */
@@ -58,12 +72,17 @@ const magnitude = (attribute, index) => Math.hypot(
 /**
  * 口の Expression が動かす変位量を、ジオメトリごと・頂点ごとに集める。
  *
+ * peak（基準にする最大変位）と floor（これ以下は口の動きとみなさない変位）は、
+ * ジオメトリごとではなくモデル全体で 1 つの値にし、すべての entry に同じ値を入れる。
+ *
  * @param {VRMExpressionManager} expressionManager
- * @returns {Map<string, {max: Float32Array, peak: number}>} geometry.uuid をキーとする
+ * @returns {Map<string, {max: Float32Array, peak: number, floor: number}>}
+ *          geometry.uuid をキーとする
  */
 const collectMouthDisplacement = (expressionManager) => {
     const names = expressionManager.mouthExpressionNames || FALLBACK_MOUTH_NAMES;
     const displacements = new Map();
+    let peak = 0;
 
     for (const name of names) {
         const expression = expressionManager.getExpression(name);
@@ -83,7 +102,7 @@ const collectMouthDisplacement = (expressionManager) => {
 
                 let entry = displacements.get(geometry.uuid);
                 if (! entry) {
-                    entry = {max: new Float32Array(attribute.count), peak: 0};
+                    entry = {max: new Float32Array(attribute.count), peak: 0, floor: 0};
                     displacements.set(geometry.uuid, entry);
                 }
                 for (let i = 0; i < attribute.count; i++) {
@@ -91,23 +110,42 @@ const collectMouthDisplacement = (expressionManager) => {
                     if (value > entry.max[i]) {
                         entry.max[i] = value;
                     }
-                    if (value > entry.peak) {
-                        entry.peak = value;
+                    if (value > peak) {
+                        peak = value;
                     }
                 }
             }
         }
     }
+
+    if (peak <= DISPLACEMENT_EPSILON) {
+        return new Map(); // 口のモーフが何も動かさない（誤差しか無い）モデル
+    }
+    const floor = Math.max(DISPLACEMENT_EPSILON, peak * MOUTH_NOISE_RATIO);
+    for (const entry of displacements.values()) {
+        entry.peak = peak;
+        entry.floor = floor;
+    }
     return displacements;
 };
 
 
-/** 頂点 index に掛ける減衰率。口がよく動く頂点ほど 0 に近づく。 */
+/**
+ * 頂点 index に掛ける減衰率。口がよく動く頂点ほど 0 に近づく。
+ *
+ * floor 以下は 1（そのまま）。floor から先は、floor で 1・peak × MOUTH_FEATHER で 0 に
+ * なるよう直線で結ぶ。floor の前後で値が飛ばないので、境目に段差が出ない。
+ */
 const maskScale = (mouth, index) => {
-    if (mouth.peak <= 0) {
+    const value = mouth.max[index];
+    if (value <= mouth.floor) {
         return 1;
     }
-    return 1 - Math.min(1, mouth.max[index] / (mouth.peak * MOUTH_FEATHER));
+    const full = mouth.peak * MOUTH_FEATHER;
+    if (full <= mouth.floor) {
+        return 0;
+    }
+    return 1 - Math.min(1, (value - mouth.floor) / (full - mouth.floor));
 };
 
 
@@ -125,7 +163,7 @@ const overlapRatio = (attribute, mouth) => {
             continue;
         }
         total += value;
-        if (mouth.max[i] > DISPLACEMENT_EPSILON) {
+        if (mouth.max[i] > mouth.floor) {
             overlap += value;
         }
     }
