@@ -739,11 +739,11 @@ const createBlockEditor = ({actionsUrl, getNames, namesReady, onApply, trial}) =
     //---------------------------------- 編集モードと会話モード
 
     /**
-     * ハイライト。実行中のブロック列の根元に印を付ける。
+     * ハイライト。実行中のブロック列の根元に、光るフィルタを掛ける。
      *
-     * 印は根元のブロック 1 つだけで足りる。Blockly は連なるブロックを根元の
-     * <g> の子孫として描くので、そこへ掛けたフィルタが列全体に及ぶ
-     * （見た目の指定は index.html の .is-running を参照）。
+     * 掛けるのは根元のブロック 1 つだけで足りる。Blockly は連なるブロックを
+     * 根元の <g> の子孫として描くので、フィルタが列全体に及ぶ（Scratch の
+     * setGlowStack も同じ仕組み）。フィルタは createGlowFilter() が作る。
      *
      * 消すときにブロックが既に削除されていることがあるので、都度たどり直さず
      * SVG を覚えておく
@@ -762,9 +762,47 @@ const createBlockEditor = ({actionsUrl, getNames, namesReady, onApply, trial}) =
      */
     const GLOW_SIZE = 2;
 
-    // 変数名は styles/blockly.css と合わせること（光らせる指定はあちら側）
+    // 同じ光を重ねる回数。1 回だと縁がぼやけるので、重ねてくっきりさせる
+    const GLOW_LAYERS = 4;
+
+    const GLOW_FILTER_ID = "blockly-running-glow";
+
+    // 光を描く feDropShadow（重ねる回数だけある）
+    let glowShadows = [];
+
+    /**
+     * 光るフィルタを、ワークスペースの SVG に置く。
+     *
+     * CSS の drop-shadow() ではなく SVG のフィルタにしているのは、Safari が
+     * SVG の <g> に掛けた drop-shadow() を描かないため。色は CSS で決める
+     * （styles/blockly.css の .blockly-glow）。
+     *
+     * 色の計算は sRGB で行う。SVG のフィルタの既定は linearRGB で、半透明の
+     * 縁の色が変わって見える
+     */
+    const createGlowFilter = (Blockly) => {
+        const {dom: {createSvgElement, SVG_NS}, Svg} = Blockly.utils;
+        const defs = createSvgElement(Svg.DEFS, {}, workspace.getParentSvg());
+        // 光がはみ出す分だけ、ブロックの外側まで描く範囲を広げる
+        const filter = createSvgElement(Svg.FILTER, {
+            id: GLOW_FILTER_ID, class: "blockly-glow",
+            x: "-40%", y: "-40%", width: "180%", height: "180%",
+            "color-interpolation-filters": "sRGB"
+        }, defs);
+        glowShadows = Array.from({length: GLOW_LAYERS}, () => {
+            const shadow = document.createElementNS(SVG_NS, "feDropShadow");
+            shadow.setAttribute("dx", "0");
+            shadow.setAttribute("dy", "0");
+            filter.appendChild(shadow);
+            return shadow;
+        });
+        updateGlowSize(workspace.scale);
+    };
+
     const updateGlowSize = (scale) => {
-        area.style.setProperty("--blockly-glow-size", `${GLOW_SIZE / (scale || 1)}px`);
+        for (const shadow of glowShadows) {
+            shadow.setAttribute("stdDeviation", String(GLOW_SIZE / (scale || 1)));
+        }
     };
 
     const setHighlight = (block, on) => {
@@ -772,17 +810,17 @@ const createBlockEditor = ({actionsUrl, getNames, namesReady, onApply, trial}) =
         if (on) {
             updateGlowSize(workspace.scale);
             const svg = block.getSvgRoot();
-            svg.classList.add("is-running");
+            svg.setAttribute("filter", `url(#${GLOW_FILTER_ID})`);
             highlighted.set(key, svg);
         } else {
-            highlighted.get(key)?.classList.remove("is-running");
+            highlighted.get(key)?.removeAttribute("filter");
             highlighted.delete(key);
         }
     };
 
     const clearHighlights = () => {
         for (const svg of highlighted.values()) {
-            svg.classList.remove("is-running");
+            svg.removeAttribute("filter");
         }
         highlighted.clear();
     };
@@ -903,6 +941,8 @@ const createBlockEditor = ({actionsUrl, getNames, namesReady, onApply, trial}) =
             zoom: {controls: true, wheel: true, startScale: START_SCALE, scaleSpeed: ZOOM_SPEED},
             move: {scrollbars: true, drag: true, wheel: true}
         });
+
+        createGlowFilter(Blockly);
 
         // つまずきやすい組み方に、警告のマークを付ける（app-block-warnings.js）。
         // ブロックの並びが変わるたびに調べ直す

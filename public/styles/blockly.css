@@ -11,7 +11,6 @@
  *   --blockly-category-bar-width  カテゴリの色を示す縦棒の太さ
  *   --blockly-category-font       カテゴリの文字
  *   --blockly-glow-color          実行中のブロック列を光らせる色
- *   --blockly-glow-size           その光の太さ。下の説明を参照
  *
  * 逆に、そのプロジェクトの画面の作りに依存する指定は入れない。
  * 例えば「会話モードではパレットを畳む」のような、モードの概念を前提に
@@ -37,26 +36,19 @@
 }
 
 /*
- * 試し実行中のブロック列。Scratch と同じく列全体を光らせる。
+ * 試し実行中のブロック列を光らせる色。Scratch と同じく列全体を光らせる。
  *
- * 使う側は、実行している列の先頭ブロックの <g>（block.getSvgRoot()）へ
- * is-running を付ける。それだけで列全体が光る。Blockly は「次のブロック」
- * 「C 型の中身」「差し込んだ値ブロック」を、すべて先頭の <g> の子孫として
- * 描くため、フィルタが子孫ごと掛かるため。Scratch（scratch-blocks の
- * setGlowStack）も同じ仕組みを使っている。
+ * 光そのものは、使う側がワークスペースの SVG に置くフィルタ
+ * （<filter class="blockly-glow"> の中に feDropShadow）で描く。このプロジェクト
+ * では app-block-editor.js が作り、付け外しする。ここでは色だけを決める。
  *
- * Scratch はアルファを 1 に均して縁をくっきりさせているが、CSS には同じ
- * 指定が無いので、同じ drop-shadow を重ねて近い見え方にしている。
- *
- * ぼかし幅はブロックと同じ座標系で効くため、そのままだと拡大で太く、縮小で
- * 消える。使う側が倍率の逆数を --blockly-glow-size に入れて打ち消すこと
- * （このプロジェクトでは app-block-editor.js が倍率の変化に合わせて書く）
+ * CSS の filter: drop-shadow(...) をブロックに掛けるほうが短く書けるが、
+ * Safari は SVG の <g> に掛けた drop-shadow() を描かない（Safari 27 で確認。
+ * 計算後の値は入っているのに、画面には何も出ない）。SVG のフィルタなら、
+ * Chrome・Edge・Safari のどれでも光る
  */
-.blocklyBlockCanvas .is-running {
-    filter: drop-shadow(0 0 var(--blockly-glow-size, 2px) var(--blockly-glow-color, #ff8a00))
-            drop-shadow(0 0 var(--blockly-glow-size, 2px) var(--blockly-glow-color, #ff8a00))
-            drop-shadow(0 0 var(--blockly-glow-size, 2px) var(--blockly-glow-color, #ff8a00))
-            drop-shadow(0 0 var(--blockly-glow-size, 2px) var(--blockly-glow-color, #ff8a00));
+.blockly-glow feDropShadow {
+    flood-color: var(--blockly-glow-color, #ff8a00);
 }
 
 /**
